@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebAR Science Explorer: EcoMatch Adventure</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Sarabun & Inter -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=Sarabun:wght@400;700&display=swap" rel="stylesheet">
+    <!-- FontAwesome CDN for Icons (Still used for UI elements) -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- MediaPipe Hands CDNs -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    
+    <style>
+        body {
+            font-family: 'Sarabun', 'Inter', sans-serif;
+            touch-action: none;
+            overflow: hidden;
+            background: #0f172a;
+            color: #f8fafc;
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.75);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+        }
+        .mirror-view {
+            transform: scaleX(-1);
+        }
+        @keyframes pulseGlow {
+            0%, 100% { box-shadow: 0 0 15px rgba(59, 130, 246, 0.5); }
+            50% { box-shadow: 0 0 30px rgba(59, 130, 246, 0.9); }
+        }
+        .pulse-active {
+            animation: pulseGlow 1.5s infinite;
+        }
+        @keyframes floatAnim {
+            0%, 100% { transform: translateY(0px); }
+            50% { transform: translateY(-8px); }
+        }
+        .float-item {
+            animation: floatAnim 3s ease-in-out infinite;
+        }
+        /* Style for image elements to make them look good inside containers */
+        .game-img {
+            object-fit: contain;
+            filter: drop-shadow(0 4px 6px rgba(0,0,0,0.3));
+        }
+    </style>
+</head>
+<body class="w-screen h-screen relative select-none">
+
+    <!-- Background Video for AR Camera Feed -->
+    <video id="webcam" class="absolute inset-0 w-full h-full object-cover mirror-view -z-20" autoplay playsinline muted></video>
+    
+    <!-- Canvas Overlay for AR Tracking & Particle System -->
+    <canvas id="ar-canvas" class="absolute inset-0 w-full h-full object-cover mirror-view -z-10 pointer-events-none"></canvas>
+
+    <!-- UI Container -->
+    <div id="app-container" class="absolute inset-0 flex flex-col justify-between p-4 md:p-6 pointer-events-none">
+        
+        <!-- Top Navigation Bar -->
+        <header class="w-full flex justify-between items-center pointer-events-auto">
+            <div class="glass-panel px-4 py-2 rounded-2xl flex items-center space-x-3 shadow-lg">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center text-white shadow-md">
+                    <i class="fa-solid fa-leaf text-xl"></i>
+                </div>
+                <div>
+                    <h1 class="font-extrabold text-lg text-emerald-300 tracking-wide">EcoMatch AR</h1>
+                    <p class="text-xs text-slate-300 font-medium" id="level-indicator">ด่านที่ 1</p>
+                </div>
+            </div>
+
+            <!-- Stats & Controls -->
+            <div class="flex items-center space-x-3">
+                <!-- Score Panel -->
+                <div class="glass-panel px-4 py-2 rounded-2xl flex items-center space-x-2 shadow-lg">
+                    <i class="fa-solid fa-star text-amber-400 text-lg"></i>
+                    <span id="score-display" class="font-bold text-xl text-amber-300">0</span>
+                </div>
+                <!-- Combo Multiplier -->
+                <div id="combo-badge" class="glass-panel px-3 py-2 rounded-2xl hidden items-center space-x-1 bg-amber-500/20 border-amber-500/40">
+                    <i class="fa-solid fa-bolt text-amber-400"></i>
+                    <span id="combo-display" class="text-xs font-bold text-amber-300">x2 Combo!</span>
+                </div>
+                <!-- Hint Button -->
+                <button onclick="game.useHint()" class="glass-panel p-3 rounded-2xl hover:bg-slate-800/80 transition active:scale-95 text-sky-400 flex items-center space-x-1 shadow-lg cursor-pointer">
+                    <i class="fa-solid fa-lightbulb text-lg"></i>
+                    <span id="hint-count" class="text-xs font-bold">3</span>
+                </button>
+                <!-- AR / Fallback Mode Toggle -->
+                <button onclick="game.toggleInputMode()" id="mode-toggle-btn" class="glass-panel px-3 py-2 rounded-2xl hover:bg-slate-800/80 transition active:scale-95 text-emerald-400 flex items-center space-x-1 shadow-lg cursor-pointer text-xs font-semibold">
+                    <i class="fa-solid fa-hand text-base"></i>
+                    <span id="mode-name">AR มือ</span>
+                </button>
+                <!-- FPS Counter -->
+                <div class="glass-panel px-3 py-1 rounded-xl text-xs font-mono text-emerald-400 hidden md:block">
+                    FPS: <span id="fps-val">60</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Main Gameplay Arena -->
+        <main id="game-arena" class="relative flex-1 my-4 flex flex-col justify-between pointer-events-auto">
+            
+            <!-- Target Ecosystem Zones (Drop Zones) -->
+            <div id="zones-container" class="grid grid-cols-2 md:grid-cols-4 gap-3 w-full max-w-5xl mx-auto">
+                <!-- Dynamic Drop Zones injected via JS -->
+            </div>
+
+            <!-- Draggable Animal Cards Tray -->
+            <div id="animals-tray" class="flex justify-center items-center flex-wrap gap-4 p-4 glass-panel rounded-3xl max-w-4xl mx-auto shadow-2xl min-h-[120px]">
+                <!-- Dynamic Animal Cards injected via JS -->
+            </div>
+        </main>
+
+        <!-- Footer / Mission prompt -->
+        <footer class="w-full flex justify-center items-center pointer-events-auto">
+            <div class="glass-panel px-6 py-2 rounded-full text-center text-xs md:text-sm text-slate-300 shadow-lg border border-slate-700/50 flex items-center space-x-2">
+                <i class="fa-solid fa-circle-info text-sky-400"></i>
+                <span id="mission-prompt">คำแนะนำ: ใช้มือจีบ/ชี้เพื่อลากสัตว์ไปวางในสภาพแวดล้อมที่เหมาะสม หรือใช้เมาส์ลากวางได้เลย</span>
+            </div>
+        </footer>
+
+    </div>
+
+    <!-- Start Screen Modal -->
+    <div id="start-screen" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-xl p-4">
+        <div class="glass-panel max-w-lg w-full p-8 rounded-3xl shadow-2xl border border-slate-700 text-center space-y-6">
+            <div class="w-24 h-24 bg-gradient-to-tr from-emerald-500 to-sky-500 rounded-3xl mx-auto flex items-center justify-center shadow-xl shadow-emerald-500/20 float-item overflow-hidden">
+                <!-- Using one of the images for the start screen icon -->
+                <img src="https://lh3.googleusercontent.com/d/19nR6wbiOD4rE3GW4VGz11Tiz-R1tM9GH" alt="Forest Icon" class="w-20 h-20 object-cover rounded-2xl opacity-90">
+            </div>
+            <div>
+                <h2 class="text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-sky-400">EcoMatch AR Science</h2>
+                <p class="text-slate-300 text-sm mt-2">ผจญภัยโลกวิทยาศาสตร์: เรียนรู้สภาพแวดล้อมและการดำรงชีวิตของสัตว์ผ่านระบบ AR Hand Tracking อันล้ำสมัย</p>
+            </div>
+            
+            <div class="grid grid-cols-2 gap-3 text-left bg-slate-900/50 p-4 rounded-2xl border border-slate-800 text-xs text-slate-300">
+                <div class="flex items-center space-x-2">
+                    <i class="fa-solid fa-check text-emerald-400"></i>
+                    <span>ตรวจจับมืออัตโนมัติ (WebAR)</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <i class="fa-solid fa-check text-emerald-400"></i>
+                    <span>3 ระดับความยากท้าทาย</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <i class="fa-solid fa-check text-emerald-400"></i>
+                    <span>ระบบ Combo และดาวสะสม</span>
+                </div>
+                <div class="flex items-center space-x-2">
+                    <i class="fa-solid fa-check text-emerald-400"></i>
+                    <span>รองรับเมาส์และทัชสกรีน</span>
+                </div>
+            </div>
+
+            <button onclick="game.startGame()" class="w-full py-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-extrabold rounded-2xl shadow-lg shadow-emerald-500/30 transition transform active:scale-95 cursor-pointer text-lg flex items-center justify-center space-x-2">
+                <i class="fa-solid fa-play"></i>
+                <span>เริ่มเกมวิทยาศาสตร์</span>
+            </button>
+        </div>
+    </div>
+
+    <!-- Level Complete Modal -->
+    <div id="level-complete-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/80 backdrop-blur-xl p-4">
+        <div class="glass-panel max-w-md w-full p-8 rounded-3xl shadow-2xl border border-slate-700 text-center space-y-6">
+            <div class="w-16 h-16 bg-amber-500/20 text-amber-400 rounded-3xl mx-auto flex items-center justify-center text-3xl shadow-lg">
+                <i class="fa-solid fa-trophy"></i>
+            </div>
+            <div>
+                <h2 id="modal-title" class="text-2xl font-extrabold text-amber-300">ยอดเยี่ยมมาก!</h2>
+                <p id="modal-desc" class="text-slate-300 text-sm mt-1">ผ่านด่านการเรียนรู้นี้เรียบร้อยแล้ว</p>
+            </div>
+            <div class="flex justify-center space-x-2 text-2xl text-amber-400 my-2" id="modal-stars">
+                <i class="fa-solid fa-star"></i>
+                <i class="fa-solid fa-star"></i>
+                <i class="fa-solid fa-star"></i>
+            </div>
+            <div class="bg-slate-900/60 p-4 rounded-2xl border border-slate-800 flex justify-around">
+                <div>
+                    <p class="text-xs text-slate-400">คะแนนด่านนี้</p>
+                    <p id="modal-score" class="text-xl font-bold text-emerald-400">300</p>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400">เวลาที่ใช้</p>
+                    <p id="modal-time" class="text-xl font-bold text-sky-400">14s</p>
+                </div>
+            </div>
+            <button onclick="game.nextLevel()" class="w-full py-3.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-extrabold rounded-2xl shadow-lg transition active:scale-95 cursor-pointer flex items-center justify-center space-x-2">
+                <span>ด่านถัดไป</span>
+                <i class="fa-solid fa-arrow-right"></i>
+            </button>
+        </div>
+    </div>
+
+    <!-- End Game (All Clear) Modal -->
+    <div id="end-game-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-950/90 backdrop-blur-xl p-4">
+        <div class="glass-panel max-w-lg w-full p-8 rounded-3xl shadow-2xl border border-slate-700 text-center space-y-6">
+            <div class="w-20 h-20 bg-gradient-to-tr from-amber-400 to-orange-500 rounded-3xl mx-auto flex items-center justify-center text-white text-4xl shadow-xl shadow-amber-500/30 float-item">
+                <i class="fa-solid fa-award"></i>
+            </div>
+            <div>
+                <h2 class="text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-amber-300 to-orange-400">🎉 ผ่านทุกภารกิจสำเร็จ!</h2>
+                <p class="text-slate-300 text-sm mt-2">คุณคือนักวิทยาศาสตร์สิ่งแวดล้อมตัวจริง เสียงจริง!</p>
+            </div>
+            
+            <div class="grid grid-cols-3 gap-3 bg-slate-900/60 p-4 rounded-2xl border border-slate-800 text-center">
+                <div>
+                    <p class="text-xs text-slate-400">คะแนนรวม</p>
+                    <p id="final-score" class="text-2xl font-extrabold text-amber-300">1,250</p>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400">เวลาทั้งหมด</p>
+                    <p id="final-time" class="text-2xl font-extrabold text-sky-400">45s</p>
+                </div>
+                <div>
+                    <p class="text-xs text-slate-400">แรงก์ความสำเร็จ</p>
+                    <p id="final-rank" class="text-2xl font-extrabold text-emerald-400">S</p>
+                </div>
+            </div>
+
+            <button onclick="game.restartGame()" class="w-full py-4 bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-extrabold rounded-2xl shadow-lg transition active:scale-95 cursor-pointer text-lg flex items-center justify-center space-x-2">
+                <i class="fa-solid fa-rotate-right"></i>
+                <span>เล่นใหม่อีกครั้ง</span>
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // Images provided by the user
+        const IMAGES = {
+            zones: {
+                pond: 'https://lh3.googleusercontent.com/d/14hpoCGOuDch1JUf6_L6NCuhhqb9I8SMv',
+                forest: 'https://lh3.googleusercontent.com/d/19nR6wbiOD4rE3GW4VGz11Tiz-R1tM9GH',
+                desert: 'https://lh3.googleusercontent.com/d/1Jq16OOw7JJ3Uw7mv3MtfZsIgK0pDkRH0',
+                polar: 'https://lh3.googleusercontent.com/d/13Op82J7kBatbmwd4zI4NWOYhMiEOfhoz'
+            },
+            animals: {
+                monkey: 'https://lh3.googleusercontent.com/d/1b5rNdV_k3L60FW4rzi_cyRJ_ikEHL10l',
+                fish: 'https://lh3.googleusercontent.com/d/1zPN0_KQK-UEn1_4J2tM-Pcb7N58xmjr8',
+                frog: 'https://lh3.googleusercontent.com/d/1p6vm2mAjGVOWFEMIbe6hfx-aSDh1rNkd',
+                tiger: 'https://lh3.googleusercontent.com/d/1xJRZJqEoK5mezSYZiSPRCT0BNAr9EalE',
+                camel: 'https://lh3.googleusercontent.com/d/1ufZuffohmTbTw84VFNAxs9A5Ga8TmGxj',
+                penguin: 'https://lh3.googleusercontent.com/d/1qwkWU84r1NlIHp0OfEOETuZSHMaFRoER',
+                polar_bear: 'https://lh3.googleusercontent.com/d/1Z7J4HVRjyNikgqaNAAz1qxyEtYu1ican',
+                scorpion: 'https://lh3.googleusercontent.com/d/1QwWYT3Xu-vnfdNSwRU8ddhnWCWBeX8Gn',
+                eagle: 'https://lh3.googleusercontent.com/d/1g2HukKz-bw37D6SrSeCY35B0qiMLZQ3p',
+                whale: 'https://lh3.googleusercontent.com/d/1DDMdrj5AjSBtkqGrRkTj-J3sI2D8oac6',
+                lion: 'https://lh3.googleusercontent.com/d/1ig-pnpdZm920rVa_nY83PNY3GXb6B9WO',
+                shark: 'https://lh3.googleusercontent.com/d/1XkQyhpysAWbcVtFMSMAt5XrO3D5Mt5k1',
+                zebra: 'https://lh3.googleusercontent.com/d/1CpQoIaoSCHFzB1EUDPQiC8iDHANniq5d'
+            }
+        };
+
+        // Game Database & Levels Data Structure Using User Images
+        const GAME_LEVELS = [
+            {
+                level: 1,
+                title: "ด่านที่ 1: สัตว์ป่าและแหล่งน้ำ",
+                zones: [
+                    { id: 'pond', name: 'แหล่งน้ำ', imgUrl: IMAGES.zones.pond, color: 'from-blue-600/40 to-cyan-500/30', border: 'border-blue-400' },
+                    { id: 'forest', name: 'ป่าไม้', imgUrl: IMAGES.zones.forest, color: 'from-emerald-600/40 to-green-500/30', border: 'border-emerald-400' }
+                ],
+                animals: [
+                    { id: 'fish', name: 'ปลา', imgUrl: IMAGES.animals.fish, targetZone: 'pond', hint: 'ปลาอาศัยอยู่ในน้ำเพื่อหายใจด้วยเหงือก' },
+                    { id: 'monkey', name: 'ลิง', imgUrl: IMAGES.animals.monkey, targetZone: 'forest', hint: 'ลิงชอบปีนป่ายต้นไม้ในป่า' },
+                    { id: 'frog', name: 'กบ', imgUrl: IMAGES.animals.frog, targetZone: 'pond', hint: 'กบชอบอาศัยอยู่บริเวณแหล่งน้ำชื้นแฉะ' },
+                    { id: 'tiger', name: 'เสือ', imgUrl: IMAGES.animals.tiger, targetZone: 'forest', hint: 'เสือเป็นนักล่าที่อาศัยซ่อนตัวในป่าไม้' }
+                ]
+            },
+            {
+                level: 2,
+                title: "ด่านที่ 2: ร้อนสุดขั้ว เย็นสุดใจ",
+                zones: [
+                    { id: 'desert', name: 'ทะเลทราย', imgUrl: IMAGES.zones.desert, color: 'from-amber-600/40 to-yellow-500/30', border: 'border-amber-400' },
+                    { id: 'polar', name: 'ขั้วโลก', imgUrl: IMAGES.zones.polar, color: 'from-sky-600/40 to-indigo-500/30', border: 'border-sky-400' },
+                    { id: 'forest', name: 'ป่าไม้', imgUrl: IMAGES.zones.forest, color: 'from-emerald-600/40 to-green-500/30', border: 'border-emerald-400' }
+                ],
+                animals: [
+                    { id: 'camel', name: 'อูฐ', imgUrl: IMAGES.animals.camel, targetZone: 'desert', hint: 'อูฐปรับตัวเก่งเก็บน้ำไว้ในโหนก ทนร้อนในทะเลทราย' },
+                    { id: 'penguin', name: 'เพนกวิน', imgUrl: IMAGES.animals.penguin, targetZone: 'polar', hint: 'เพนกวินทนหนาว อาศัยในดินแดนน้ำแข็งขั้วโลก' },
+                    { id: 'lion', name: 'สิงโต', imgUrl: IMAGES.animals.lion, targetZone: 'forest', hint: 'สิงโต หรือเจ้าป่า มักอาศัยอยู่ในป่าหรือทุ่งหญ้า' },
+                    { id: 'polar_bear', name: 'หมีขั้วโลก', imgUrl: IMAGES.animals.polar_bear, targetZone: 'polar', hint: 'หมีขาวมีขนหนาสู้ความหนาวเย็นสุดขั้ว' }
+                ]
+            },
+            {
+                level: 3,
+                title: "ด่านที่ 3: รวมมิตรสิ่งมีชีวิต",
+                zones: [
+                    { id: 'pond', name: 'แหล่งน้ำ/มหาสมุทร', imgUrl: IMAGES.zones.pond, color: 'from-blue-800/40 to-indigo-700/30', border: 'border-indigo-400' },
+                    { id: 'forest', name: 'ป่าไม้', imgUrl: IMAGES.zones.forest, color: 'from-emerald-700/40 to-teal-600/30', border: 'border-emerald-400' },
+                    { id: 'desert', name: 'ทะเลทราย', imgUrl: IMAGES.zones.desert, color: 'from-amber-700/40 to-orange-600/30', border: 'border-amber-500' }
+                ],
+                animals: [
+                    { id: 'whale', name: 'วาฬ', imgUrl: IMAGES.animals.whale, targetZone: 'pond', hint: 'สัตว์เลี้ยงลูกด้วยนมขนาดใหญ่ที่ต้องอาศัยในน้ำ' },
+                    { id: 'eagle', name: 'นกอินทรี', imgUrl: IMAGES.animals.eagle, targetZone: 'forest', hint: 'นกนักล่า ทำรังบนต้นไม้สูงในป่า' },
+                    { id: 'scorpion', name: 'แมงป่อง', imgUrl: IMAGES.animals.scorpion, targetZone: 'desert', hint: 'สัตว์มีพิษที่มักซ่อนตัวตามซอกหินทนร้อนในทะเลทราย' },
+                    { id: 'shark', name: 'ฉลาม', imgUrl: IMAGES.animals.shark, targetZone: 'pond', hint: 'นักล่าแห่งท้องทะเล อาศัยในแหล่งน้ำกว้างใหญ่' },
+                    { id: 'zebra', name: 'ม้าลาย', imgUrl: IMAGES.animals.zebra, targetZone: 'forest', hint: 'ม้าลายมักหากินในป่าโปร่งหรือทุ่งหญ้า' }
+                ]
+            }
+        ];
+
+        class ParticleSystem {
+            constructor() {
+                this.particles = [];
+            }
+            emit(x, y, color = '#10b981', count = 30) {
+                for (let i = 0; i < count; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    const speed = Math.random() * 8 + 2;
+                    this.particles.push({
+                        x, y,
+                        vx: Math.cos(angle) * speed,
+                        vy: Math.sin(angle) * speed,
+                        radius: Math.random() * 5 + 3,
+                        color,
+                        alpha: 1,
+                        decay: Math.random() * 0.03 + 0.015
+                    });
+                }
+            }
+            updateAndDraw(ctx) {
+                for (let i = this.particles.length - 1; i >= 0; i--) {
+                    let p = this.particles[i];
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    p.alpha -= p.decay;
+                    if (p.alpha <= 0) {
+                        this.particles.splice(i, 1);
+                        continue;
+                    }
+                    ctx.save();
+                    ctx.globalAlpha = p.alpha;
+                    ctx.fillStyle = p.color;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                    ctx.restore();
+                }
+            }
+        }
+
+        class EcoMatchGame {
+            constructor() {
+                this.currentLevelIdx = 0;
+                this.score = 0;
+                this.combo = 0;
+                this.hintsLeft = 3;
+                this.startTime = Date.now();
+                this.totalTimeTaken = 0;
+                this.isARActive = true;
+                this.inputMode = 'ar';
+                
+                // State tracking
+                this.animals = [];
+                this.zones = [];
+                this.draggedAnimal = null;
+                this.cursor = { x: window.innerWidth / 2, y: window.innerHeight / 2, active: false, pinced: false };
+                
+                // FPS calculation
+                this.frameCount = 0;
+                this.lastFpsUpdate = Date.now();
+                this.fps = 60;
+
+                // MediaPipe and Canvas setup
+                this.videoElement = document.getElementById('webcam');
+                this.canvas = document.getElementById('ar-canvas');
+                this.ctx = this.canvas.getContext('2d');
+                this.particles = new ParticleSystem();
+
+                this.initResize();
+                this.initMouseTouchListeners();
+            }
+
+            initResize() {
+                const resizeCanvas = () => {
+                    this.canvas.width = window.innerWidth;
+                    this.canvas.height = window.innerHeight;
+                };
+                window.addEventListener('resize', resizeCanvas);
+                resizeCanvas();
+            }
+
+            async startGame() {
+                document.getElementById('start-screen').classList.add('hidden');
+                this.startTime = Date.now();
+                this.loadLevel(0);
+                await this.initMediaPipe();
+                this.startMainLoop();
+            }
+
+            loadLevel(idx) {
+                if (idx >= GAME_LEVELS.length) {
+                    this.endGameAllClear();
+                    return;
+                }
+                this.currentLevelIdx = idx;
+                const levelData = GAME_LEVELS[idx];
+                
+                document.getElementById('level-indicator').innerText = levelData.title;
+                
+                // Setup Zones
+                const zonesContainer = document.getElementById('zones-container');
+                zonesContainer.innerHTML = '';
+                this.zones = levelData.zones.map(z => {
+                    const el = document.createElement('div');
+                    el.className = `glass-panel p-3 md:p-4 rounded-3xl border-2 ${z.border} bg-gradient-to-br ${z.color} flex flex-col items-center justify-center text-center transition transform hover:scale-105 shadow-xl min-h-[140px] relative`;
+                    el.innerHTML = `
+                        <div class="w-16 h-16 md:w-20 md:h-20 rounded-2xl bg-slate-900/40 flex items-center justify-center mb-2 shadow-inner overflow-hidden border border-slate-700/50">
+                            <img src="${z.imgUrl}" alt="${z.name}" class="w-full h-full object-cover opacity-90 game-img">
+                        </div>
+                        <h3 class="font-bold text-sm text-slate-100">${z.name}</h3>
+                        <span class="text-[10px] text-slate-300 mt-1">วางสัตว์ที่นี่</span>
+                    `;
+                    zonesContainer.appendChild(el);
+                    
+                    // Get bounding rect after render for collision
+                    setTimeout(() => {
+                        const rect = el.getBoundingClientRect();
+                        el.dataset.zoneId = z.id;
+                        z.rect = rect;
+                    }, 100);
+                    return z;
+                });
+
+                // Setup Animals Tray
+                const tray = document.getElementById('animals-tray');
+                tray.innerHTML = '';
+                // Shuffle animals for variety
+                const shuffledAnimals = [...levelData.animals].sort(() => Math.random() - 0.5);
+                
+                this.animals = shuffledAnimals.map((anim, index) => {
+                    const card = document.createElement('div');
+                    card.className = `glass-panel px-3 py-2 md:px-4 md:py-3 rounded-2xl border border-slate-700/80 flex items-center space-x-3 cursor-grab active:cursor-grabbing shadow-lg hover:border-emerald-500/50 transition float-item bg-slate-800/60`;
+                    card.style.animationDelay = `${index * 0.2}s`;
+                    card.innerHTML = `
+                        <div class="w-12 h-12 md:w-14 md:h-14 rounded-xl bg-slate-900/50 flex items-center justify-center overflow-hidden border border-slate-600/50">
+                             <img src="${anim.imgUrl}" alt="${anim.name}" class="w-10 h-10 md:w-12 md:h-12 object-contain game-img">
+                        </div>
+                        <div>
+                            <p class="font-bold text-sm text-slate-200">${anim.name}</p>
+                            <p class="text-[10px] text-slate-400">ลากไปวาง</p>
+                        </div>
+                    `;
+                    
+                    // Mouse/Touch Drag Events
+                    card.addEventListener('mousedown', (e) => this.startDrag(anim, card, e.clientX, e.clientY));
+                    card.addEventListener('touchstart', (e) => {
+                        const touch = e.touches[0];
+                        this.startDrag(anim, card, touch.clientX, touch.clientY);
+                        e.preventDefault();
+                    }, { passive: false });
+
+                    tray.appendChild(card);
+                    anim.element = card;
+                    anim.matched = false;
+                    return anim;
+                });
+            }
+
+            startDrag(anim, element, startX, startY) {
+                if (anim.matched) return;
+                this.draggedAnimal = { ...anim, element, startX, startY, currentX: startX, currentY: startY };
+                element.style.position = 'fixed';
+                element.style.zIndex = '100';
+                element.style.pointerEvents = 'none';
+                element.classList.add('shadow-2xl', 'scale-110');
+            }
+
+            onDragMove(x, y) {
+                if (!this.draggedAnimal) return;
+                this.draggedAnimal.currentX = x;
+                this.draggedAnimal.currentY = y;
+                const el = this.draggedAnimal.element;
+                // Center the card on the cursor/finger
+                el.style.left = `${x - (el.offsetWidth / 2)}px`;
+                el.style.top = `${y - (el.offsetHeight / 2)}px`;
+            }
+
+            endDrag() {
+                if (!this.draggedAnimal) return;
+                const { currentX, currentY, targetZone, element } = this.draggedAnimal;
+                
+                element.classList.remove('shadow-2xl', 'scale-110');
+                
+                // Check collision with zones
+                let matchedZoneId = null;
+                // Update rects just in case window resized
+                this.zones.forEach(z => {
+                   const domEl = document.querySelector(`[data-zone-id="${z.id}"]`);
+                   if(domEl) z.rect = domEl.getBoundingClientRect();
+                });
+
+                this.zones.forEach(z => {
+                    if (z.rect && currentX >= z.rect.left && currentX <= z.rect.right &&
+                        currentY >= z.rect.top && currentY <= z.rect.bottom) {
+                        matchedZoneId = z.id;
+                    }
+                });
+
+                if (matchedZoneId === targetZone) {
+                    // Correct Match!
+                    this.particles.emit(currentX, currentY, '#10b981', 40);
+                    this.onCorrectMatch(this.draggedAnimal);
+                } else {
+                    // Incorrect Match
+                    this.particles.emit(currentX, currentY, '#ef4444', 20);
+                    this.onIncorrectMatch(element);
+                }
+
+                // Reset element styles if not matched (it snaps back)
+                if(!this.draggedAnimal?.matched) {
+                    element.style.position = '';
+                    element.style.left = '';
+                    element.style.top = '';
+                    element.style.zIndex = '';
+                    element.style.pointerEvents = '';
+                }
+                
+                this.draggedAnimal = null;
+            }
+
+            onCorrectMatch(anim) {
+                anim.matched = true;
+                // Morph card visually to indicate matched state
+                anim.element.style.opacity = '0.5';
+                anim.element.style.pointerEvents = 'none';
+                anim.element.style.transform = 'scale(0.8)';
+                anim.element.classList.remove('float-item');
+                // Optional: append it to the zone visually if desired, but hiding/fading is cleaner.
+
+                this.combo++;
+                const comboBonus = Math.min(this.combo * 10, 50);
+                const points = 100 + comboBonus;
+                this.score += points;
+
+                document.getElementById('score-display').innerText = this.score;
+                
+                if (this.combo > 1) {
+                    const comboBadge = document.getElementById('combo-badge');
+                    comboBadge.classList.remove('hidden');
+                    comboBadge.classList.add('flex');
+                    document.getElementById('combo-display').innerText = `x${this.combo} Combo!`;
+                    // Pop animation
+                    comboBadge.classList.add('scale-110');
+                    setTimeout(() => comboBadge.classList.remove('scale-110'), 200);
+                }
+
+                // Check if all animals in level are matched
+                const allMatched = this.animals.every(a => a.matched);
+                if (allMatched) {
+                    setTimeout(() => this.showLevelComplete(), 800);
+                }
+            }
+
+            onIncorrectMatch(element) {
+                this.combo = 0;
+                document.getElementById('combo-badge').classList.add('hidden');
+                // Shake animation effect
+                element.classList.add('animate-bounce');
+                // Add red border temporarily
+                element.style.borderColor = '#ef4444';
+                setTimeout(() => {
+                    element.classList.remove('animate-bounce');
+                    element.style.borderColor = '';
+                }, 500);
+            }
+
+            useHint() {
+                if (this.hintsLeft <= 0) return;
+                this.hintsLeft--;
+                document.getElementById('hint-count').innerText = this.hintsLeft;
+
+                // Find unmatched animal and hint its target zone
+                const unmatched = this.animals.find(a => !a.matched);
+                if (unmatched) {
+                    const zone = this.zones.find(z => z.id === unmatched.targetZone);
+                    if (zone) {
+                        document.getElementById('mission-prompt').innerHTML = `<i class="fa-solid fa-lightbulb text-amber-400"></i> คำใบ้: <b>${unmatched.name}</b> เหมาะกับ <span class="text-amber-300">${zone.name}</span> (${unmatched.hint})`;
+                        
+                        // Highlight the card briefly
+                        unmatched.element.classList.add('ring-4', 'ring-amber-400');
+                        setTimeout(() => unmatched.element.classList.remove('ring-4', 'ring-amber-400'), 2000);
+                    }
+                }
+            }
+
+            toggleInputMode() {
+                this.isARActive = !this.isARActive;
+                const btn = document.getElementById('mode-toggle-btn');
+                const nameSpan = document.getElementById('mode-name');
+                if (this.isARActive) {
+                    nameSpan.innerText = 'AR มือ';
+                    btn.classList.add('text-emerald-400');
+                    btn.classList.remove('text-sky-400');
+                } else {
+                    nameSpan.innerText = 'เมาส์ / ทัช';
+                    btn.classList.add('text-sky-400');
+                    btn.classList.remove('text-emerald-400');
+                    
+                    // Reset cursor state
+                    this.cursor.active = false;
+                    this.cursor.pinced = false;
+                }
+            }
+
+            initMouseTouchListeners() {
+                window.addEventListener('mousemove', (e) => {
+                    if (!this.isARActive) {
+                        this.cursor.x = e.clientX;
+                        this.cursor.y = e.clientY;
+                        this.cursor.active = true;
+                    }
+                    if (this.draggedAnimal && !this.isARActive) {
+                        this.onDragMove(e.clientX, e.clientY);
+                    }
+                });
+
+                window.addEventListener('mouseup', () => {
+                    if (this.draggedAnimal && !this.isARActive) {
+                        this.endDrag();
+                    }
+                });
+
+                window.addEventListener('touchmove', (e) => {
+                    if (e.touches.length > 0) {
+                        const touch = e.touches[0];
+                        if (!this.isARActive) {
+                            this.cursor.x = touch.clientX;
+                            this.cursor.y = touch.clientY;
+                            this.cursor.active = true;
+                        }
+                        if (this.draggedAnimal && !this.isARActive) {
+                            this.onDragMove(touch.clientX, touch.clientY);
+                        }
+                    }
+                }, { passive: true });
+
+                window.addEventListener('touchend', () => {
+                    if (this.draggedAnimal && !this.isARActive) {
+                        this.endDrag();
+                    }
+                });
+            }
+
+            async initMediaPipe() {
+                try {
+                    const hands = new Hands({
+                        locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+                    });
+
+                    hands.setOptions({
+                        maxNumHands: 1,
+                        modelComplexity: 1,
+                        minDetectionConfidence: 0.65,
+                        minTrackingConfidence: 0.65
+                    });
+
+                    hands.onResults((results) => this.onMediaPipeResults(results));
+
+                    const camera = new Camera(this.videoElement, {
+                        onFrame: async () => {
+                            if (this.isARActive) {
+                                await hands.send({ image: this.videoElement });
+                            }
+                        },
+                        width: 1280,
+                        height: 720
+                    });
+                    await camera.start();
+                } catch (e) {
+                    console.warn("MediaPipe camera fallback engaged:", e);
+                    this.isARActive = false;
+                    this.toggleInputMode(); // Switch UI state automatically
+                }
+            }
+
+            onMediaPipeResults(results) {
+                if (!this.isARActive) return;
+                
+                if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                    const landmarks = results.multiHandLandmarks[0];
+                    // Index finger tip is landmark 8, Thumb tip is 4
+                    const indexTip = landmarks[8];
+                    const thumbTip = landmarks[4];
+
+                    // Convert normalized coordinates to screen space
+                    // Note: Video is mirrored using scaleX(-1), so x coordinate is inverted (1 - x)
+                    const screenX = (1 - indexTip.x) * window.innerWidth;
+                    const screenY = indexTip.y * window.innerHeight;
+
+                    this.cursor.x = screenX;
+                    this.cursor.y = screenY;
+                    this.cursor.active = true;
+
+                    // Calculate distance between thumb and index for pinch (grab) gesture
+                    const dx = indexTip.x - thumbTip.x;
+                    const dy = indexTip.y - thumbTip.y;
+                    const dz = indexTip.z - thumbTip.z;
+                    const pinchDist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+
+                    // Threshold for pinching (adjust if needed, usually ~0.05 to 0.08)
+                    const isPinched = pinchDist < 0.08;
+
+                    if (isPinched && !this.cursor.pinced) {
+                        // Pinch down: Check if hovering over any animal card
+                        this.cursor.pinced = true;
+                        if (!this.draggedAnimal) {
+                            const unmatched = this.animals.filter(a => !a.matched);
+                            for (let anim of unmatched) {
+                                const rect = anim.element.getBoundingClientRect();
+                                if (screenX >= rect.left && screenX <= rect.right &&
+                                    screenY >= rect.top && screenY <= rect.bottom) {
+                                    this.startDrag(anim, anim.element, screenX, screenY);
+                                    break;
+                                }
+                            }
+                        }
+                    } else if (!isPinched && this.cursor.pinced) {
+                        // Pinch released: Drop animal
+                        this.cursor.pinced = false;
+                        if (this.draggedAnimal) {
+                            this.endDrag();
+                        }
+                    }
+
+                    // If dragging via AR hand, update element position
+                    if (this.draggedAnimal) {
+                        this.onDragMove(screenX, screenY);
+                    }
+
+                } else {
+                    this.cursor.active = false;
+                    // If hand lost while dragging, drop it
+                    if (this.draggedAnimal && this.isARActive) {
+                        this.endDrag();
+                    }
+                }
+            }
+
+            startMainLoop() {
+                const loop = () => {
+                    this.updateFPS();
+                    this.drawCanvas();
+                    requestAnimationFrame(loop);
+                };
+                requestAnimationFrame(loop);
+            }
+
+            updateFPS() {
+                this.frameCount++;
+                const now = Date.now();
+                if (now - this.lastFpsUpdate >= 1000) {
+                    this.fps = this.frameCount;
+                    this.frameCount = 0;
+                    this.lastFpsUpdate = now;
+                    const fpsEl = document.getElementById('fps-val');
+                    if (fpsEl) fpsEl.innerText = this.fps;
+                }
+            }
+
+            drawCanvas() {
+                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+
+                // Update and draw particles
+                this.particles.updateAndDraw(this.ctx);
+
+                // Draw AR Cursor if active and in AR mode
+                if (this.isARActive && this.cursor.active) {
+                    this.ctx.save();
+                    // The canvas has mirror-view CSS, so canvas drawing operations are in normal screen space coordinates.
+                    this.ctx.beginPath();
+                    
+                    // Draw outer ring
+                    this.ctx.arc(this.cursor.x, this.cursor.y, this.cursor.pinced ? 24 : 18, 0, Math.PI * 2);
+                    this.ctx.fillStyle = this.cursor.pinced ? 'rgba(16, 185, 129, 0.4)' : 'rgba(56, 189, 248, 0.3)';
+                    this.ctx.fill();
+                    
+                    // Draw inner dot
+                    this.ctx.beginPath();
+                    this.ctx.arc(this.cursor.x, this.cursor.y, this.cursor.pinced ? 8 : 4, 0, Math.PI * 2);
+                    this.ctx.fillStyle = this.cursor.pinced ? '#10b981' : '#38bdf8';
+                    this.ctx.fill();
+                    
+                    this.ctx.lineWidth = 2;
+                    this.ctx.strokeStyle = '#ffffff';
+                    this.ctx.stroke();
+                    this.ctx.restore();
+                }
+            }
+
+            showLevelComplete() {
+                const elapsed = Math.floor((Date.now() - this.startTime) / 1000);
+                this.totalTimeTaken += elapsed;
+
+                document.getElementById('modal-score').innerText = this.score;
+                document.getElementById('modal-time').innerText = `${elapsed}s`;
+                
+                const modal = document.getElementById('level-complete-modal');
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+            }
+
+            nextLevel() {
+                const modal = document.getElementById('level-complete-modal');
+                modal.classList.remove('flex');
+                modal.classList.add('hidden');
+
+                this.currentLevelIdx++;
+                if (this.currentLevelIdx < GAME_LEVELS.length) {
+                    this.startTime = Date.now();
+                    this.loadLevel(this.currentLevelIdx);
+                } else {
+                    this.endGameAllClear();
+                }
+            }
+
+            endGameAllClear() {
+                const modal = document.getElementById('end-game-modal');
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+
+                document.getElementById('final-score').innerText = this.score;
+                document.getElementById('final-time').innerText = `${this.totalTimeTaken}s`;
+
+                // Calculate rank
+                let rank = 'S';
+                if (this.score < 800) rank = 'B';
+                else if (this.score < 1500) rank = 'A';
+                
+                // Extra visual flair for rank S
+                const rankEl = document.getElementById('final-rank');
+                rankEl.innerText = rank;
+                if(rank === 'S') {
+                   rankEl.className = "text-3xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-yellow-300 to-amber-500 animate-pulse";
+                }
+            }
+
+            restartGame() {
+                location.reload();
+            }
+        }
+
+        // Initialize Game Instance on load
+        window.onload = () => {
+            const game = new EcoMatchGame();
+            // Expose to window so onclick handlers in HTML can access it
+            window.game = game;
+        };
+    </script>
+</body>
+</html>
